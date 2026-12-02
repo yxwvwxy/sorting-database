@@ -855,6 +855,8 @@
     const PHYSICAL_WH_FROM = "2026-11-08";
     // From ops day 2026-11-22 #C: PVD/AVP join 400; former 1160 bucket renamed 500.
     const PHYSICAL_WH_500_FROM = "2026-11-22";
+    // From ops day 2026-11-28: PVD/AVP leave 400 and return to EWR.H-500 (former 1160).
+    const PHYSICAL_WH_PVD_AVP_400_UNTIL = "2026-11-27";
     const GOFO_FIRST_OPS_DAY = "2026-10-18";
     const EWR_PHYSICAL_400_OLD = new Set([
       "BOS", "MHT", "HYA", "ALB", "BUF", "ERI", "PIT", "ROC", "ORH", "LDJ", "SYR",
@@ -2096,7 +2098,11 @@
     }
 
     function ewrPhysical400Set(opsDate, batchPhase = gofoBatchPhase) {
-      return usesPhysicalWh500Rule(opsDate, batchPhase) ? EWR_PHYSICAL_400 : EWR_PHYSICAL_400_OLD;
+      if (!usesPhysicalWh500Rule(opsDate, batchPhase)) return EWR_PHYSICAL_400_OLD;
+      // 11/22 C .. 11/27 only: PVD/AVP in 400; from 11/28 they are EWR.H-500 again.
+      return String(opsDate || "") <= PHYSICAL_WH_PVD_AVP_400_UNTIL
+        ? EWR_PHYSICAL_400
+        : EWR_PHYSICAL_400_OLD;
     }
 
     function physicalWarehouseFor(section, cityCode, opsDate, batchPhase = gofoBatchPhase) {
