@@ -878,11 +878,15 @@
       return (d >= SEGMENT_FROM && d <= SEGMENT_UNTIL) || d >= SEGMENT_RESUME;
     }
 
-    const batchOptionLabel = (b) => {
+    function phaseMark(batch) {
       const PHASE = { 1: "A", 2: "B", 3: "C" };
-      const day = String(b.subbatch_date || "");
-      const segmented = isSegmentedOpsDay(day) && PHASE[b.batch_phase];
-      const phase = segmented ? ` · #${PHASE[b.batch_phase]}` : "";
+      const phase = PHASE[Number(batch && batch.batch_phase)];
+      if (!phase || !isSegmentedOpsDay(batch && batch.subbatch_date)) return "";
+      return ` · #${phase}`;
+    }
+
+    const batchOptionLabel = (b) => {
+      const phase = phaseMark(b);
       return `${b.subbatch_date}${phase} · ${b.subbatch} · ${b.scrape_count} snaps · ${fmt(b.latest_total)}`;
     };
 
@@ -945,7 +949,12 @@
 
     function visibleTabs() {
       const tabs = [];
-      if (hasRole("city") || hasRole("feed")) tabs.push("gofo", "pull", "bundle");
+      if (hasRole("city") || hasRole("feed")) {
+        tabs.push("gofo");
+        // Pull stops at the end of ops day 2026-12-05.
+        if (currentOpsDayYmd() <= "2026-12-05") tabs.push("pull");
+        tabs.push("bundle");
+      }
       if (hasRole("feed")) tabs.push("feed");
       if (hasRole("city")) tabs.push("city");
       return tabs;
@@ -1404,7 +1413,7 @@
     function renderMeta(batch, elId) {
       $(elId).innerHTML = `
         <span>ops day <strong>${batch.subbatch_date}</strong></span>
-        <span>batch <strong>${batch.subbatch}</strong></span>
+        <span>batch <strong>${batch.subbatch}${phaseMark(batch)}</strong></span>
         <span>snaps <strong>${batch.scrape_count}</strong></span>
         <span>last scrape <strong>${toEt(batch.last_scraped_at)}</strong></span>
       `;
@@ -2730,6 +2739,19 @@
     function ymdToMd(ymd) {
       const [, m, d] = String(ymd).split("-");
       return `${Number(m)}/${Number(d)}`;
+    }
+
+    function currentOpsDayYmd() {
+      // Ops day D opens on calendar D-1 at 16:30 ET and closes on calendar D at 16:30.
+      const p = etParts(new Date().toISOString(), {
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false,
+      });
+      const today = `${p.year}-${p.month}-${p.day}`;
+      const hh = Number(p.hour);
+      const mm = Number(p.minute);
+      if (hh > 16 || (hh === 16 && mm >= 30)) return ymdAddDays(today, 1);
+      return today;
     }
 
     function latestCompletedOpsDayYmd() {
