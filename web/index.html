@@ -850,8 +850,10 @@
     const CITY_CHART_DEFAULT = ["EWR", "CT", "AT"];
     const CITY_HUB_OPS_DAY = "2026-09-05";
     const SEGMENT_FROM = "2026-11-05";
-    // Inclusive: last ops day with A/B/C labels and mid-ops B/C Slot watches.
+    // Inclusive: last ops day of the first A/B/C stretch.
     const SEGMENT_UNTIL = "2026-11-22";
+    // A/B/C returns. B may start 06:00–11:00; C any time after 11:00.
+    const SEGMENT_RESUME = "2026-12-06";
     const PHYSICAL_WH_FROM = "2026-11-08";
     // From ops day 2026-11-22 #C: PVD/AVP join 400; former 1160 bucket renamed 500.
     const PHYSICAL_WH_500_FROM = "2026-11-22";
@@ -871,11 +873,15 @@
     const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
     const $ = (id) => document.getElementById(id);
     const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+    function isSegmentedOpsDay(day) {
+      const d = String(day || "");
+      return (d >= SEGMENT_FROM && d <= SEGMENT_UNTIL) || d >= SEGMENT_RESUME;
+    }
+
     const batchOptionLabel = (b) => {
       const PHASE = { 1: "A", 2: "B", 3: "C" };
       const day = String(b.subbatch_date || "");
-      const segmented =
-        day >= SEGMENT_FROM && day <= SEGMENT_UNTIL && PHASE[b.batch_phase];
+      const segmented = isSegmentedOpsDay(day) && PHASE[b.batch_phase];
       const phase = segmented ? ` · #${PHASE[b.batch_phase]}` : "";
       return `${b.subbatch_date}${phase} · ${b.subbatch} · ${b.scrape_count} snaps · ${fmt(b.latest_total)}`;
     };
@@ -1076,7 +1082,11 @@
     }
 
     function ewrMultiAForBEstimate(series, opsDay) {
-      // Before 10:50pm: follow the latest A scrape. After 10:50pm: freeze at ≤22:50.
+      // 11/05–11/22: after 10:50pm freeze A at the ≤22:50 scrape.
+      // From 12/06: every A scrape updates the multiple-routes total.
+      if (String(opsDay) >= SEGMENT_RESUME) {
+        return ewrMultiTotalAtLatest(series);
+      }
       const freeze = a1050CutoffPassed(opsDay);
       return ewrMultiTotalAtLatest(series, {
         throughA1050: freeze,
@@ -1087,24 +1097,30 @@
     async function updateGofoBEstimate(opsDay, aSeriesMaybe) {
       const el = $("gofo-b-estimate");
       if (!el) return;
-      if (
-        !opsDay
-        || String(opsDay) < SEGMENT_FROM
-        || String(opsDay) > SEGMENT_UNTIL
-      ) {
+      if (!opsDay || !isSegmentedOpsDay(opsDay)) {
         el.classList.add("hidden");
         el.textContent = "";
         el.innerHTML = "";
         return;
       }
       const prevDay = ymdAddDays(opsDay, -1);
+      const resumed = String(opsDay) >= SEGMENT_RESUME;
       const cBatch = gofoBatches.find(
         (b) => String(b.subbatch_date) === prevDay && Number(b.batch_phase) === 3
+      ) || (
+        // 12/6's previous ops day is the single-batch day 12/5.
+        resumed && prevDay < SEGMENT_RESUME
+          ? gofoBatches.find(
+              (b) => String(b.subbatch_date) === prevDay && b.batch_phase == null
+            )
+          : null
       );
       const aBatch = gofoBatches.find(
         (b) => String(b.subbatch_date) === String(opsDay) && Number(b.batch_phase) === 1
       );
-      const bNoteHtml = `<span class="b-note">（C段全部单量 + A段至10:50pm）</span>`;
+      const bNoteHtml = resumed
+        ? `<span class="b-note">（前一天${cBatch && cBatch.batch_phase == null ? "整批" : "C段"} + 当天A段的全部 multiple routes）</span>`
+        : `<span class="b-note">（C段全部单量 + A段至10:50pm）</span>`;
       if (!cBatch || !aBatch) {
         el.innerHTML = `B段单量预估：—${bNoteHtml}`;
         el.classList.remove("hidden");
@@ -2518,10 +2534,7 @@
       if (!batch || String(batch.subbatch_date || "") < GOFO_FIRST_OPS_DAY) return;
       gofoOpsDate = String(batch.subbatch_date || "");
       gofoBatchPhase = batch.batch_phase == null ? null : Number(batch.batch_phase);
-      gofoResortMode =
-        gofoOpsDate >= SEGMENT_FROM
-        && gofoOpsDate <= SEGMENT_UNTIL
-        && gofoBatchPhase === 2;
+      gofoResortMode = isSegmentedOpsDay(gofoOpsDate) && gofoBatchPhase === 2;
       setGofoGrowthVisible(!gofoResortMode);
       renderMeta(batch, "gofo-meta");
       if (gofoResortMode) {
@@ -3036,6 +3049,12 @@
       if (!visibleTabs().includes("bundle")) return;
       loadBundleBoard().catch((e) => showError("bundle-error", e));
     }, 60 * 60 * 1000);
+    setInterval(() => {
+      if ($("app-tabs").classList.contains("hidden")) return;
+      if (activeTab !== "gofo" || !visibleTabs().includes("gofo")) return;
+      if (Number($("gofo-batch").value) !== 0) return;
+      loadGofoBatches().then(loadGofoSeries).catch((e) => showError("gofo-error", e));
+    }, 5 * 60 * 1000);
     document.addEventListener("toggle", (event) => {
       const menu = event.target;
       if (!(menu instanceof HTMLDetailsElement) || !menu.classList.contains("tile-menu") || !menu.open) return;
