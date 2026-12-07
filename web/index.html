@@ -712,7 +712,7 @@
       <div id="gofo-tiles" class="city-modules"></div>
       <div id="gofo-growth">
       <h2 style="margin-top:1.35rem">Growth chart</h2>
-      <p id="gofo-chart-caption" class="caption">Showing BWI.H-709, EWR.H-400, EWR.H-500</p>
+      <p id="gofo-chart-caption" class="caption">Showing BWI.H-709, EWR.H-400, EWR.H-1160</p>
       <div class="panel"><div id="gofo-chart"></div></div>
       </div>
       <h2 style="margin-top:1.35rem">Chute count</h2>
@@ -855,9 +855,11 @@
     // A/B/C returns. B may start 06:00–11:00; C any time after 11:00.
     const SEGMENT_RESUME = "2026-12-06";
     const PHYSICAL_WH_FROM = "2026-11-08";
-    // From ops day 2026-11-22 #C: PVD/AVP join 400; former 1160 bucket renamed 500.
+    // From ops day 2026-11-22 #C: PVD/AVP join 400; former 1160 bucket renamed 500
+    // through ops day 2026-11-25. From 2026-11-26 that bucket is EWR.H-1160 again.
     const PHYSICAL_WH_500_FROM = "2026-11-22";
-    // From ops day 2026-11-28: PVD/AVP leave 400 and return to EWR.H-500 (former 1160).
+    const PHYSICAL_WH_500_UNTIL = "2026-11-25";
+    // From ops day 2026-11-28: PVD/AVP leave 400 and return to the non-400 EWR bucket.
     const PHYSICAL_WH_PVD_AVP_400_UNTIL = "2026-11-27";
     const GOFO_FIRST_OPS_DAY = "2026-10-18";
     const EWR_PHYSICAL_400_OLD = new Set([
@@ -2114,20 +2116,23 @@
     }
 
     function usesPhysicalWh500Rule(opsDate, batchPhase = gofoBatchPhase) {
+      // True only while the non-400 EWR bucket is labeled EWR.H-500
+      // (2026-11-22 #C through 2026-11-25). From 2026-11-26 it is 1160 again.
       const d = String(opsDate || "");
-      if (!d || d < PHYSICAL_WH_FROM) return false;
+      if (!d || d < PHYSICAL_WH_500_FROM || d > PHYSICAL_WH_500_UNTIL) return false;
       if (d > PHYSICAL_WH_500_FROM) return true;
-      if (d < PHYSICAL_WH_500_FROM) return false;
-      // Same-day mid-switch on 2026-11-22: only C (#3) uses the new rule.
+      // Same-day mid-switch on 2026-11-22: only C (#3) uses the 500 label.
       return Number(batchPhase) === 3;
     }
 
     function ewrPhysical400Set(opsDate, batchPhase = gofoBatchPhase) {
-      if (!usesPhysicalWh500Rule(opsDate, batchPhase)) return EWR_PHYSICAL_400_OLD;
-      // 11/22 C .. 11/27 only: PVD/AVP in 400; from 11/28 they are EWR.H-500 again.
-      return String(opsDate || "") <= PHYSICAL_WH_PVD_AVP_400_UNTIL
-        ? EWR_PHYSICAL_400
-        : EWR_PHYSICAL_400_OLD;
+      const d = String(opsDate || "");
+      // 11/22 C .. 11/27: PVD/AVP in 400; from 11/28 they leave 400.
+      if (d >= PHYSICAL_WH_500_FROM && d <= PHYSICAL_WH_PVD_AVP_400_UNTIL) {
+        if (d > PHYSICAL_WH_500_FROM) return EWR_PHYSICAL_400;
+        if (Number(batchPhase) === 3) return EWR_PHYSICAL_400;
+      }
+      return EWR_PHYSICAL_400_OLD;
     }
 
     function physicalWarehouseFor(section, cityCode, opsDate, batchPhase = gofoBatchPhase) {
