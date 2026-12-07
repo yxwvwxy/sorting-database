@@ -2171,9 +2171,14 @@
 
     function gofoDefaultCities(latestRows, opsDate, batchPhase = gofoBatchPhase) {
       if (String(opsDate || "") >= PHYSICAL_WH_FROM) {
-        const defaults = usesPhysicalWh500Rule(opsDate, batchPhase)
-          ? PHYSICAL_WH_DEFAULT
-          : PHYSICAL_WH_DEFAULT_OLD;
+        // B is all EWR.H: chart defaults to the two EWR physical doors only.
+        const defaults = (isSegmentedOpsDay(opsDate) && Number(batchPhase) === 2)
+          ? (usesPhysicalWh500Rule(opsDate, batchPhase)
+            ? ["EWR.H-400", "EWR.H-500"]
+            : ["EWR.H-400", "EWR.H-1160"])
+          : (usesPhysicalWh500Rule(opsDate, batchPhase)
+            ? PHYSICAL_WH_DEFAULT
+            : PHYSICAL_WH_DEFAULT_OLD);
         return defaults
           .map((code) => latestRows.find((r) => r.section === "physical" && r.code === code))
           .filter(Boolean)
@@ -2299,7 +2304,7 @@
         const rows = latestRows.filter((r) => r.section === "ewr_one");
         const volume = rows.reduce((sum, r) => sum + Number(r.total_volume || 0), 0);
         const grids = renderEwrPhysicalGrids(rows, (r) => tileHtml(
-          r.code, r.total_volume, r.delta_volume, null, [], r.city, [], null
+          r.code, r.total_volume, r.delta_volume, null, gofoChartSelection, r.city, [], null
         ));
         $("gofo-tiles").innerHTML = `
           <div class="city-module">
@@ -2425,7 +2430,7 @@
     }
 
     function onGofoTileActivate(city) {
-      if (!city || gofoResortMode) return;
+      if (!city) return;
       if (gofoChartSelection.length === 1 && gofoChartSelection[0] === city) {
         gofoChartSelection = gofoChartDefault.slice();
       } else {
@@ -2549,7 +2554,7 @@
       gofoOpsDate = String(batch.subbatch_date || "");
       gofoBatchPhase = batch.batch_phase == null ? null : Number(batch.batch_phase);
       gofoResortMode = isSegmentedOpsDay(gofoOpsDate) && gofoBatchPhase === 2;
-      setGofoGrowthVisible(!gofoResortMode);
+      setGofoGrowthVisible(true);
       renderMeta(batch, "gofo-meta");
       if (gofoResortMode) {
         const [seriesRaw, chuteRows] = await Promise.all([
@@ -2558,17 +2563,38 @@
         ]);
         rememberBundleCounts([]);
         renderGofoChuteCounts(chuteRows);
-        const series = (seriesRaw || [])
+        let series = (seriesRaw || [])
           .filter((r) => r.city && r.section)
           .map((r) => ({ ...r, code: r.city, city: `${r.section}|${r.city}` }));
         await updateGofoBEstimate(batch.subbatch_date);
         if (!series.length) {
           $("gofo-tiles").innerHTML = "";
+          gofoChartModel = { series: [], cities: [] };
+          gofoChartSelection = [];
+          gofoChartDefault = [];
+          gofoUniPartLatest = [];
+          gofoJfkPartLatest = [];
+          Plotly.purge("gofo-chart");
+          syncGofoTileSelection();
           showError("gofo-error", new Error("No EWR.H one-route rows for this B segment."));
           return;
         }
         const latestTs = series.reduce((m, r) => (r.scraped_at > m ? r.scraped_at : m), series[0].scraped_at);
-        renderGofoTiles(series.filter((r) => r.scraped_at === latestTs), []);
+        gofoUniPartLatest = [];
+        gofoJfkPartLatest = [];
+        series = rollupPhysicalSeries(series, batch.subbatch_date, batch.batch_phase);
+        const latest = series.filter((r) => r.scraped_at === latestTs);
+        const cities = [...new Set(series.map((r) => r.city))].sort((a, b) => a.localeCompare(b));
+        gofoChartModel = { series, cities };
+        gofoChartDefault = gofoDefaultCities(latest, batch.subbatch_date, batch.batch_phase);
+        gofoChartSelection = gofoChartDefault.slice();
+        const chartDefaults = usesPhysicalWh500Rule(batch.subbatch_date, batch.batch_phase)
+          ? ["EWR.H-400", "EWR.H-500"]
+          : ["EWR.H-400", "EWR.H-1160"];
+        const caption = $("gofo-chart-caption");
+        if (caption) caption.textContent = `Showing ${chartDefaults.join(", ")}`;
+        renderGofoTiles(latest.filter((r) => r.section !== "physical"), []);
+        applyGofoChart();
         return;
       }
       let [series, mixed, bundleRows, chuteRows] = await Promise.all([
