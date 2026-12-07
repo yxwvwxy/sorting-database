@@ -1114,24 +1114,48 @@
         el.innerHTML = "";
         return;
       }
-      const prevDay = ymdAddDays(opsDay, -1);
       const resumed = String(opsDay) >= SEGMENT_RESUME;
+      // From 12/6: A/B only. B estimate lives on the A panel = current A multi.
+      if (resumed) {
+        if (Number(gofoBatchPhase) !== 1) {
+          el.classList.add("hidden");
+          el.textContent = "";
+          el.innerHTML = "";
+          return;
+        }
+        const bNoteHtml = `<span class="b-note">（当前A段 multiple routes）</span>`;
+        try {
+          let aSeries = aSeriesMaybe;
+          if (!Array.isArray(aSeries)) {
+            const aBatch = gofoBatches.find(
+              (b) => String(b.subbatch_date) === String(opsDay) && Number(b.batch_phase) === 1
+            );
+            if (!aBatch) {
+              el.innerHTML = `B段单量预估：—${bNoteHtml}`;
+              el.classList.remove("hidden");
+              return;
+            }
+            aSeries = await rpc("gofo_city_volume_series", { p_subbatch: aBatch.subbatch });
+          }
+          const aTotal = ewrMultiTotalAtLatest(aSeries);
+          el.innerHTML = aTotal == null
+            ? `B段单量预估：—${bNoteHtml}`
+            : `B段单量预估：${fmt(aTotal)}${bNoteHtml}`;
+          el.classList.remove("hidden");
+        } catch (err) {
+          el.innerHTML = `B段单量预估：—${bNoteHtml}`;
+          el.classList.remove("hidden");
+        }
+        return;
+      }
+      const prevDay = ymdAddDays(opsDay, -1);
       const cBatch = gofoBatches.find(
         (b) => String(b.subbatch_date) === prevDay && Number(b.batch_phase) === 3
       );
       const aBatch = gofoBatches.find(
         (b) => String(b.subbatch_date) === String(opsDay) && Number(b.batch_phase) === 1
       );
-      const bNoteHtml = resumed
-        ? `<span class="b-note">（前一天C段 + 当天A段的全部 multiple routes）</span>`
-        : `<span class="b-note">（C段全部单量 + A段至10:50pm）</span>`;
-      // 12/6 has no previous C. Hide the line instead of using another batch.
-      if (resumed && !cBatch) {
-        el.classList.add("hidden");
-        el.textContent = "";
-        el.innerHTML = "";
-        return;
-      }
+      const bNoteHtml = `<span class="b-note">（C段全部单量 + A段至10:50pm）</span>`;
       if (!cBatch || !aBatch) {
         el.innerHTML = `B段单量预估：—${bNoteHtml}`;
         el.classList.remove("hidden");

@@ -8,12 +8,14 @@ Agreed ops rules (America/New_York):
   regular chute plan; B uses the secondary-split plan.
 - Ops days 2026-11-23 through 2026-12-05: one Batch No per ops day. No A/B/C
   labels, no mid-ops Slot watches.
-- From ops day 2026-12-06: A/B/C again. A still opens at 16:30. From 06:10
-  every scrape watches Slot for B (B may start any time 06:00–11:00). From
-  11:10 every scrape watches Slot for C (C may start any time after 11:00).
-  If B has not appeared by 11:10, the first Batch No change is still B, and
-  the following scrapes keep watching for C. Once C is seen, Slot checks
-  stop until the next 16:30. Still 16:10 last scrape / 16:30 new-batch open.
+- From ops day 2026-12-06: A/B only (no C). A opens at 16:30 (or earlier when
+  the prior ops day's B ends). From 06:10 every scrape watches Slot for B
+  (B may start any time 06:00–11:00; if it has not appeared by 11:10 the
+  first Batch No change is still B). From 11:10, once B is open, every
+  scrape watches Slot until Batch No changes — that change opens the next
+  ops day's A (B may end any time 11:00–18:00). Still 16:10 last scrape of
+  the calendar window when applicable; 16:30 is the fallback new-A open if
+  B has not yet ended.
 - Closing slot (16:00-16:29 from 2026-11-08 / ops day 11/9; was 19:00-19:29):
   never open Slot Assignment; use the saved batch. On an early-switch date
   that closing slot is one hour earlier.
@@ -51,16 +53,16 @@ BATCH2_WATCH_HOUR = 23
 BATCH2_WATCH_MINUTE = 10
 BATCH3_WATCH_HOUR = 6
 BATCH3_WATCH_MINUTE = 10
-# From ops day 2026-12-06 the B/C clocks are not fixed.
+# From ops day 2026-12-06 the B / next-A clocks are not fixed.
 RESUME_BATCH2_WATCH_HOUR = 6
 RESUME_BATCH2_WATCH_MINUTE = 10
-RESUME_BATCH3_WATCH_HOUR = 11
-RESUME_BATCH3_WATCH_MINUTE = 10
+RESUME_NEXT_A_WATCH_HOUR = 11
+RESUME_NEXT_A_WATCH_MINUTE = 10
 
-# Inclusive range that used A/B/C mid-ops Slot watches, then a gap, then resume.
+# Inclusive range that used A/B/C mid-ops Slot watches, then a gap, then A/B.
 THREE_PHASE_FIRST_OPS_DAY = date(2026, 11, 5)
 THREE_PHASE_LAST_OPS_DAY = date(2026, 11, 22)
-THREE_PHASE_RESUME_OPS_DAY = date(2026, 12, 6)
+TWO_PHASE_RESUME_OPS_DAY = date(2026, 12, 6)
 
 EVENING_CONFIRMED_SOURCES = frozenset(
     {
@@ -69,28 +71,34 @@ EVENING_CONFIRMED_SOURCES = frozenset(
         "slot_assignment_refresh",
         "slot_assignment_batch2",
         "slot_assignment_batch3",
+        "slot_assignment_next_a",
     }
 )
 
 
 def uses_three_phase(ops_day: date | None) -> bool:
-    """True for ops days that have A/B/C segments and mid-ops Slot watches."""
+    """True for ops days with mid-ops Slot watches (A/B/C historically, A/B from 12/6)."""
     if ops_day is None:
         return False
     if THREE_PHASE_FIRST_OPS_DAY <= ops_day <= THREE_PHASE_LAST_OPS_DAY:
         return True
-    return ops_day >= THREE_PHASE_RESUME_OPS_DAY
+    return ops_day >= TWO_PHASE_RESUME_OPS_DAY
+
+
+def uses_resumed_two_phase(ops_day: date | None) -> bool:
+    """True from ops day 2026-12-06: A/B only; B end opens the next ops day's A."""
+    return ops_day is not None and ops_day >= TWO_PHASE_RESUME_OPS_DAY
 
 
 def uses_resumed_three_phase(ops_day: date | None) -> bool:
-    """True from ops day 2026-12-06, when B/C start times are not on a fixed clock."""
-    return ops_day is not None and ops_day >= THREE_PHASE_RESUME_OPS_DAY
+    """Deprecated alias — from 12/6 the resumed mode is A/B only."""
+    return uses_resumed_two_phase(ops_day)
 
 
-def phase_for_ops_day(ops_day: date, phase_if_three: int = 1) -> int | None:
-    """Store batch_phase only while three-segment mode is active."""
+def phase_for_ops_day(ops_day: date, phase_if_segmented: int = 1) -> int | None:
+    """Store batch_phase only while segmented mid-ops mode is active."""
     if uses_three_phase(ops_day):
-        return phase_if_three
+        return phase_if_segmented
     return None
 
 
@@ -139,11 +147,11 @@ def in_batch2_watch_window(now: datetime | None = None, ops_day: date | None = N
     """While still on A, open Slot until Batch No changes.
 
     2026-11-05..11-22: from 23:10 ET through the rest of that ops day.
-    From 2026-12-06: from 06:10 ET until the ops-day close. B may start any
-    time from 06:00 through 11:00, so a still-A afternoon keeps watching.
+    From 2026-12-06: from 06:10 ET until B appears. B may start any time
+    06:00–11:00; a still-A morning/afternoon keeps watching.
     """
     current = _as_eastern(now)
-    if uses_resumed_three_phase(ops_day):
+    if uses_resumed_two_phase(ops_day):
         if new_ops_window_started(current):
             return False
         return _at_or_after(current, RESUME_BATCH2_WATCH_HOUR, RESUME_BATCH2_WATCH_MINUTE)
@@ -153,24 +161,27 @@ def in_batch2_watch_window(now: datetime | None = None, ops_day: date | None = N
 
 
 def in_batch3_watch_window(now: datetime | None = None, ops_day: date | None = None) -> bool:
-    """While on B, open Slot until Batch No changes to C.
+    """While on B, open Slot until Batch No changes.
 
-    2026-11-05..11-22: from 06:10 ET.
-    From 2026-12-06: from 11:10 ET. If B itself is first seen after 11:10,
-    the next scrape is already inside this window.
+    2026-11-05..11-22: from 06:10 ET — change is C (stops at the next 16:30).
+    From 2026-12-06: from 11:10 ET — change is the next ops day's A
+    (B may end any time 11:00–18:00, including after the 16:30 fallback
+    open). If B itself is first seen after 11:10, the next scrape is
+    already inside this window.
     """
     current = _as_eastern(now)
+    if uses_resumed_two_phase(ops_day):
+        # Keep watching past 16:30 until B ends.
+        return _at_or_after(current, RESUME_NEXT_A_WATCH_HOUR, RESUME_NEXT_A_WATCH_MINUTE)
     if new_ops_window_started(current):
         return False
-    if uses_resumed_three_phase(ops_day):
-        return _at_or_after(current, RESUME_BATCH3_WATCH_HOUR, RESUME_BATCH3_WATCH_MINUTE)
     return _at_or_after(current, BATCH3_WATCH_HOUR, BATCH3_WATCH_MINUTE)
 
 
 def batch2_watch_note(ops_day: date | None) -> str:
     if not uses_three_phase(ops_day):
         return ""
-    if uses_resumed_three_phase(ops_day):
+    if uses_resumed_two_phase(ops_day):
         return " Next Slot watch for batch 2 starts at 06:10 ET."
     return " Next Slot watch for batch 2 starts at 23:10 ET."
 
@@ -195,21 +206,33 @@ def should_poll_slot_assignment(
     phase = state.phase if state else 1
     ops_for_watch = state.job.operation_date if state else window_ops
 
-    # Mid-ops B/C watches only during the three-segment era.
+    # Mid-day B→next A already advanced past the current 16:30 window target.
+    # Do not fall into evening awaiting until that next ops day's own watches.
+    if (
+        state
+        and not state.awaiting_from
+        and (state.source or "") == "slot_assignment_next_a"
+        and state.job.operation_date > window_ops
+    ):
+        return False
+
+    # Mid-ops B / post-B watches only during the segmented era.
+    # Confirm against the saved ops day (not the 16:30 window target) so a
+    # late B end on 12/6+ still watches after the next window has opened.
     if uses_three_phase(ops_for_watch):
         # Still on batch 1 inside the B watch: look for batch 2.
         if (
             state
-            and window_batch1_confirmed(state, window_ops)
+            and window_batch1_confirmed(state, ops_for_watch)
             and phase == 1
             and in_batch2_watch_window(current, ops_for_watch)
         ):
             return True
 
-        # On batch 2 inside the C watch: look for batch 3.
+        # On batch 2 inside the post-B watch: C (11/05–11/22) or next A (12/6+).
         if (
             state
-            and window_batch1_confirmed(state, window_ops)
+            and window_batch1_confirmed(state, ops_for_watch)
             and phase == 2
             and in_batch3_watch_window(current, ops_for_watch)
         ):
@@ -365,23 +388,30 @@ def _resolve_from_slot_assignment(
         )
         return ResolveResult(jobs=(job,))
 
-    # Mid-ops watches. 11/05–11/22: B from 23:10, C from 06:10.
-    # From 12/06: B from 06:10, C from 11:10. A change while still on A is B
-    # even after 11:10; C is only the change after B is already open.
+    # Mid-ops watches.
+    # 11/05–11/22: B from 23:10, C from 06:10 (same ops day).
+    # From 12/06: B from 06:10 (same ops day); from 11:10 on B, Batch No
+    # change opens the next ops day's A (no C). A→B even after 11:10 if
+    # still on A; next-A is only the change after B is already open.
     if (
         state
         and previous
         and not awaiting_from
-        and window_batch1_confirmed(state, window_ops_now)
+        and window_batch1_confirmed(state, previous_ops or window_ops_now)
         and uses_three_phase(previous_ops)
         and phase in (1, 2)
     ):
         watching_batch2 = phase == 1 and in_batch2_watch_window(now, previous_ops)
-        watching_batch3 = phase == 2 and in_batch3_watch_window(now, previous_ops)
-        if watching_batch2 or watching_batch3:
+        watching_after_b = phase == 2 and in_batch3_watch_window(now, previous_ops)
+        if watching_batch2 or watching_after_b:
             ops = previous_ops or window_ops_now
             if page_batch == previous:
-                label = "batch 2" if watching_batch2 else "batch 3"
+                if watching_batch2:
+                    label = "batch 2"
+                elif uses_resumed_two_phase(ops):
+                    label = "next ops-day A"
+                else:
+                    label = "batch 3"
                 print(
                     f"Slot Assignment still shows {page_batch}; "
                     f"keep scraping phase {phase} while watching for {label} "
@@ -389,12 +419,20 @@ def _resolve_from_slot_assignment(
                 )
                 return ResolveResult(jobs=(job_with_phase(state.job, phase),))
 
-            new_phase = 2 if watching_batch2 else 3
-            source = (
-                "slot_assignment_batch2"
-                if watching_batch2
-                else "slot_assignment_batch3"
-            )
+            # From 12/6: B end → next ops day A (phase 1). Else classic C.
+            if watching_batch2:
+                new_ops = ops
+                new_phase = 2
+                source = "slot_assignment_batch2"
+            elif uses_resumed_two_phase(ops):
+                new_ops = ops + timedelta(days=1)
+                new_phase = 1
+                source = "slot_assignment_next_a"
+            else:
+                new_ops = ops
+                new_phase = 3
+                source = "slot_assignment_batch3"
+
             old_job = job_with_phase(
                 SubbatchJob(
                     operation_date=ops,
@@ -405,7 +443,7 @@ def _resolve_from_slot_assignment(
             )
             new_job = job_with_phase(
                 SubbatchJob(
-                    operation_date=ops,
+                    operation_date=new_ops,
                     subbatch=page_batch,
                     machine_id=machine_id,
                 ),
@@ -424,9 +462,10 @@ def _resolve_from_slot_assignment(
             )
             print(
                 f"Phase {phase} → {new_phase} batch switch: {previous} -> {page_batch} "
-                f"(operation date {ops}). "
-                f"This run scrapes phase {phase} once more, then phase {new_phase} first. "
-                "No more Slot checks until the next watch window."
+                f"(operation date {ops} → {new_ops}). "
+                f"This run scrapes phase {phase} once more, then "
+                f"{'next A' if source == 'slot_assignment_next_a' else f'phase {new_phase}'} "
+                "first. No more Slot checks until the next watch window."
             )
             if plan_switch:
                 print(
