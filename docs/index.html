@@ -2048,6 +2048,11 @@
       renderFeedChart();
     }
 
+    // Last ops day with PWM417 volume / plan (chute 102001). Hidden from 12/4.
+    const PWM_LAST_OPS_DAY = "2026-12-03";
+    function showPwm(opsDay = gofoOpsDate) {
+      return String(opsDay || "") <= PWM_LAST_OPS_DAY;
+    }
     const GOFO_SECTIONS = [
       ["bwi", "BWI.H"],
       ["ewr_one", "EWR.H · one route"],
@@ -2063,6 +2068,14 @@
       ewr_multi: "EWR multi",
       physical: "physical WH",
     };
+    function gofoSectionTitle(key, fallback) {
+      if (key === "jfk_pwm" && !showPwm()) return "JFK (7pm outbound)";
+      return fallback;
+    }
+    function gofoSectionShort(key) {
+      if (key === "jfk_pwm" && !showPwm()) return "JFK";
+      return GOFO_SECTION_SHORT[key] || key;
+    }
 
     const GOFO_ROLLUP = {
       LAX: ["LAX", "SJC", "SEA"],
@@ -2208,7 +2221,8 @@
           .filter(Boolean)
           .map((r) => r.city);
       }
-      return ["JFK", "PWM"]
+      const codes = showPwm(opsDate) ? ["JFK", "PWM"] : ["JFK"];
+      return codes
         .map((code) => latestRows.find((r) => r.section === "jfk_pwm" && r.code === code))
         .filter(Boolean)
         .map((r) => r.city);
@@ -2343,9 +2357,11 @@
       const otherMixed = mixed.filter((r) => r.warehouse !== "JFK175" && Number(r.chute_id) !== 118);
       const bwiTotal = warehouseVolume(latestRows, mixed, ["bwi"], "BWI.H");
       const ewrTotal = warehouseVolume(latestRows, mixed, ["ewr_one", "ewr_multi"], "EWR.H");
-      const modules = GOFO_SECTIONS.map(([key, title]) => {
+      const modules = GOFO_SECTIONS.map(([key, baseTitle]) => {
+        let title = gofoSectionTitle(key, baseTitle);
         const rows = latestRows
           .filter((r) => r.section === key)
+          .filter((r) => showPwm() || r.code !== "PWM")
           .sort((a, b) => a.code.localeCompare(b.code));
         if (!rows.length && !(key === "jfk_pwm" && jfkMixed.length)) return "";
         if (key === "bwi") {
@@ -2427,7 +2443,7 @@
         const names = gofoChartSelection.map((key) => {
           const [section, code] = key.split("|");
           const dup = codes.filter((item) => item === code).length > 1;
-          return dup ? `${code} · ${GOFO_SECTION_SHORT[section] || section}` : (code || key);
+          return dup ? `${code} · ${gofoSectionShort(section)}` : (code || key);
         });
         cap.textContent = names.length
           ? `Showing ${names.join(", ")}`
@@ -2446,7 +2462,7 @@
       const selectedCodes = cities.map((key) => key.split("|")[1]);
       const series = gofoChartModel.series.map((r) => {
         const dup = selectedCodes.filter((code) => code === r.code).length > 1 && cities.includes(r.city);
-        const label = dup ? `${r.code} · ${GOFO_SECTION_SHORT[r.section] || r.section}` : r.code;
+        const label = dup ? `${r.code} · ${gofoSectionShort(r.section)}` : r.code;
         return { ...r, label };
       });
       renderChart(series, cities, "gofo-chart");
@@ -2505,6 +2521,12 @@
       { code: "BWI.H", total: (rows) => chuteSectionCount(rows, "bwi") },
     ];
 
+    function chuteCountLayoutForOpsDay() {
+      return showPwm()
+        ? CHUTE_COUNT_LAYOUT
+        : CHUTE_COUNT_LAYOUT.filter((item) => item.code !== "PWM");
+    }
+
     function renderGofoChuteCounts(rows) {
       const host = $("gofo-chute-counts");
       if (!host) return;
@@ -2520,10 +2542,11 @@
           </table>`;
         return;
       }
+      const layout = chuteCountLayoutForOpsDay();
       const open = new Set(
         [...host.querySelectorAll(".chute-toggle[aria-expanded='true']")].map((button) => button.dataset.code)
       );
-      const body = CHUTE_COUNT_LAYOUT.map((item) => {
+      const body = layout.map((item) => {
         const parts = (item.parts || []).map((part) => ({ label: part.label, count: part.total(rows) }));
         const count = parts.length
           ? parts.reduce((sum, part) => sum + part.count, 0)
@@ -2538,7 +2561,7 @@
           </tr>`).join("");
         return `<tr><th>${label}</th><td>${fmt(count)}</td></tr>${children}`;
       }).join("");
-      const total = CHUTE_COUNT_LAYOUT.reduce((sum, item) => {
+      const total = layout.reduce((sum, item) => {
         if (item.parts) return sum + item.parts.reduce((inner, part) => inner + part.total(rows), 0);
         return sum + item.total(rows);
       }, 0);
@@ -2631,6 +2654,7 @@
       renderGofoChuteCounts(chuteRows);
       series = series
         .filter((r) => r.city && r.section)
+        .filter((r) => showPwm(batch.subbatch_date) || r.city !== "PWM")
         .map((r) => ({ ...r, code: r.city, city: `${r.section}|${r.city}` }));
       mixed = [...(mixed || [])].sort((a, b) => Number(a.chute_id) - Number(b.chute_id));
       const aSeriesForEstimate = Number(batch.batch_phase) === 1 ? series : null;
