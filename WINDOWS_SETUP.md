@@ -135,7 +135,7 @@ You usually do **not** need to reinstall Playwright. The next :10 / :30 / :50 ru
   - Changed → use the page batch (open of D → ops day D+1)  
 - Ops days **2026-11-05 .. 2026-11-22**: A/B/C — from **23:10** watch for B; from **06:10** watch for C
 - Ops days **2026-11-23 .. 2026-12-05**: one Batch No, no mid-ops Slot watch
-- From ops day **2026-12-06**: A/B only (no C) — from **06:10** watch for B (may start 06:00–11:00); from **11:10** after B is open, Batch No change opens the **next ops day's A** (B may end 11:00–18:00; keep watching past 16:30 until it ends). 16:30 is the fallback new-A open only if B has not ended yet.
+- From ops day **2026-12-06**: A/B only (no C). A→B has no fixed clock. B starts some time **06:00–11:00**; from **06:10** through **10:50** a Batch No change is B. After that, a Batch No change is the **next ops day's A** — watch every scrape once B is open (no fixed end, including past 16:30), and from **11:10** if B never appeared. 16:30 is the fallback new-A open only if the batch has not changed yet.
 - Before ops day **2026-11-09** (calendar open **2026-11-08** 16:30) the close/open pair was 19:10 / 19:30  
 - Slot check failure → not confirmed; keep polling  
 - Manual: `.\scripts\run_scrape.bat --refresh-batch`

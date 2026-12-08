@@ -8,14 +8,14 @@ Agreed ops rules (America/New_York):
   regular chute plan; B uses the secondary-split plan.
 - Ops days 2026-11-23 through 2026-12-05: one Batch No per ops day. No A/B/C
   labels, no mid-ops Slot watches.
-- From ops day 2026-12-06: A/B only (no C). A opens at 16:30 (or earlier when
-  the prior ops day's B ends). From 06:10 every scrape watches Slot for B
-  (B may start any time 06:00–11:00; if it has not appeared by 11:10 the
-  first Batch No change is still B). From 11:10, once B is open, every
-  scrape watches Slot until Batch No changes — that change opens the next
-  ops day's A (B may end any time 11:00–18:00). Still 16:10 last scrape of
-  the calendar window when applicable; 16:30 is the fallback new-A open if
-  B has not yet ended.
+- From ops day 2026-12-06: A/B only (no C). A opens at 16:30, or earlier when
+  the prior ops day's B ends. A→B has no fixed clock. B starts some time
+  06:00–11:00; from 06:10 through the 10:50 scrape a Batch No change is B.
+  After that window a Batch No change is the next ops day's A: once B is
+  open, every scrape watches (no fixed end, including past 16:30); if B
+  never appeared, that same next-A watch starts at 11:10. 16:10 stays on
+  the saved batch. 16:30 is the fallback new-A open only if the batch has
+  not changed yet.
 - Closing slot (16:00-16:29 from 2026-11-08 / ops day 11/9; was 19:00-19:29):
   never open Slot Assignment; use the saved batch. On an early-switch date
   that closing slot is one hour earlier.
@@ -144,15 +144,17 @@ def _at_or_after(current: datetime, hour: int, minute: int) -> bool:
 
 
 def in_batch2_watch_window(now: datetime | None = None, ops_day: date | None = None) -> bool:
-    """While still on A, open Slot until Batch No changes.
+    """While still on A, open Slot until Batch No changes to B.
 
     2026-11-05..11-22: from 23:10 ET through the rest of that ops day.
-    From 2026-12-06: from 06:10 ET until B appears. B may start any time
-    06:00–11:00; a still-A morning/afternoon keeps watching.
+    From 2026-12-06: 06:10 through 10:50 ET only. B starts some time
+    06:00–11:00. A change at 11:10 or later is the next ops day's A.
     """
     current = _as_eastern(now)
     if uses_resumed_two_phase(ops_day):
         if new_ops_window_started(current):
+            return False
+        if _at_or_after(current, RESUME_NEXT_A_WATCH_HOUR, RESUME_NEXT_A_WATCH_MINUTE):
             return False
         return _at_or_after(current, RESUME_BATCH2_WATCH_HOUR, RESUME_BATCH2_WATCH_MINUTE)
     if new_ops_window_started(current):
@@ -160,19 +162,28 @@ def in_batch2_watch_window(now: datetime | None = None, ops_day: date | None = N
     return True
 
 
+def in_resumed_next_a_from_a_window(
+    now: datetime | None = None, ops_day: date | None = None
+) -> bool:
+    """Still on A at 11:10 or later, before 16:30: the next Batch No is tomorrow's A."""
+    current = _as_eastern(now)
+    if not uses_resumed_two_phase(ops_day):
+        return False
+    if new_ops_window_started(current):
+        return False
+    return _at_or_after(current, RESUME_NEXT_A_WATCH_HOUR, RESUME_NEXT_A_WATCH_MINUTE)
+
+
 def in_batch3_watch_window(now: datetime | None = None, ops_day: date | None = None) -> bool:
     """While on B, open Slot until Batch No changes.
 
     2026-11-05..11-22: from 06:10 ET — change is C (stops at the next 16:30).
-    From 2026-12-06: from 11:10 ET — change is the next ops day's A
-    (B may end any time 11:00–18:00, including after the 16:30 fallback
-    open). If B itself is first seen after 11:10, the next scrape is
-    already inside this window.
+    From 2026-12-06: as soon as B is open. That change is the next ops day's
+    A. No fixed end time; keep watching past 16:30 until it changes.
     """
     current = _as_eastern(now)
     if uses_resumed_two_phase(ops_day):
-        # Keep watching past 16:30 until B ends.
-        return _at_or_after(current, RESUME_NEXT_A_WATCH_HOUR, RESUME_NEXT_A_WATCH_MINUTE)
+        return True
     if new_ops_window_started(current):
         return False
     return _at_or_after(current, BATCH3_WATCH_HOUR, BATCH3_WATCH_MINUTE)
@@ -220,16 +231,19 @@ def should_poll_slot_assignment(
     # Confirm against the saved ops day (not the 16:30 window target) so a
     # late B end on 12/6+ still watches after the next window has opened.
     if uses_three_phase(ops_for_watch):
-        # Still on batch 1 inside the B watch: look for batch 2.
+        # Still on A: look for B (06:10–10:50) or, after 11:10, for next A's batch.
         if (
             state
             and window_batch1_confirmed(state, ops_for_watch)
             and phase == 1
-            and in_batch2_watch_window(current, ops_for_watch)
+            and (
+                in_batch2_watch_window(current, ops_for_watch)
+                or in_resumed_next_a_from_a_window(current, ops_for_watch)
+            )
         ):
             return True
 
-        # On batch 2 inside the post-B watch: C (11/05–11/22) or next A (12/6+).
+        # On B: C (11/05–11/22) or next A (12/6+, no fixed end time).
         if (
             state
             and window_batch1_confirmed(state, ops_for_watch)
@@ -390,9 +404,9 @@ def _resolve_from_slot_assignment(
 
     # Mid-ops watches.
     # 11/05–11/22: B from 23:10, C from 06:10 (same ops day).
-    # From 12/06: B from 06:10 (same ops day); from 11:10 on B, Batch No
-    # change opens the next ops day's A (no C). A→B even after 11:10 if
-    # still on A; next-A is only the change after B is already open.
+    # From 12/06: a Batch No change 06:10–10:50 while on A is B. Once B is
+    # open, or from 11:10 if still on A, a Batch No change opens the next
+    # ops day's A (no C, no fixed end time).
     if (
         state
         and previous
@@ -402,8 +416,9 @@ def _resolve_from_slot_assignment(
         and phase in (1, 2)
     ):
         watching_batch2 = phase == 1 and in_batch2_watch_window(now, previous_ops)
+        watching_next_a = phase == 1 and in_resumed_next_a_from_a_window(now, previous_ops)
         watching_after_b = phase == 2 and in_batch3_watch_window(now, previous_ops)
-        if watching_batch2 or watching_after_b:
+        if watching_batch2 or watching_next_a or watching_after_b:
             ops = previous_ops or window_ops_now
             if page_batch == previous:
                 if watching_batch2:
